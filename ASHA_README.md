@@ -14,7 +14,14 @@ Quick start (backend folder):
 npm install
 ```
 
-2. Ensure your OpenAI key is set in `.env` as `DAILY_API_KEY` (the repo already uses this variable).
+2. Create a Google AI Studio API key and set these backend-only values in `.env`:
+
+```env
+GEMINI_API_KEY=your_google_ai_studio_key
+GEMINI_MODEL=gemini-2.5-flash
+```
+
+Keep the key on the server. Do not add it to frontend environment variables or commit it to source control. The backend uses the configured Gemini model for chat, image analysis, and health insights.
 
 3. Run server
 

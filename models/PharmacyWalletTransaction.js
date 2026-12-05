@@ -4,7 +4,7 @@ const pharmacyWalletTransactionSchema = new mongoose.Schema({
   pharmacy: { type: mongoose.Schema.Types.ObjectId, ref: 'Pharmacy', required: true, index: true },
   wallet: { type: mongoose.Schema.Types.ObjectId, ref: 'PharmacyWallet', required: true },
   sourceTransaction: { type: mongoose.Schema.Types.ObjectId, ref: 'Transaction', required: true, unique: true },
-  type: { type: String, enum: ['sale'], default: 'sale' },
+  type: { type: String, enum: ['sale', 'refund'], default: 'sale' },
   amount: { type: Number, required: true, min: 0 },
   previousBalance: { type: Number, required: true },
   newBalance: { type: Number, required: true },

@@ -56,7 +56,11 @@ router.post('/add', auth, async (req, res) => {
 // ✅ Update item quantity
 router.patch('/update/:itemId', auth, async (req, res) => {
   try {
-    const { quantity } = req.body;
+    const quantity = Number(req.body.quantity);
+    if (!Number.isInteger(quantity) || quantity < 1) {
+      return res.status(400).json({ message: 'Quantity must be a positive integer' });
+    }
+
     const cart = await Cart.findOne({ user: req.userId });
     if (!cart) return res.status(404).json({ message: 'Cart not found' });
 

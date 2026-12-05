@@ -1,4 +1,4 @@
-const axios = require('axios');
+const { generateContent } = require('../lib/gemini');
 const Vitals = require('../models/Vitals');
 const Prescription = require('../models/Prescription');
 const Profile = require('../models/Profile');
@@ -14,10 +14,10 @@ const {
 } = require('../lib/vitalAlertCadence');
 
 /**
- * HEALTH MONITORING ALGORITHM - ENHANCED WITH OPENAI & SCALABILITY
+ * HEALTH MONITORING ALGORITHM - ENHANCED WITH GEMINI & SCALABILITY
  * 
  * Features:
- * ✅ Real OpenAI Integration for AI insights
+ * ✅ Real Gemini Integration for AI insights
  * ✅ Smart caching to reduce API calls
  * ✅ Batch processing for scalability
  * ✅ Query optimization with field selection
@@ -125,8 +125,8 @@ class HealthMonitoringService {
       const vitalAlerts = await this.checkVitalReadings(userId, vitals);
       alerts.push(...vitalAlerts);
 
-      // STEP 6: SEND TO AI FOR ANALYSIS (ENHANCED WITH OPENAI)
-      const aiInsights = await this.getAIHealthInsightsWithOpenAI(userId, {
+      // STEP 6: SEND TO AI FOR ANALYSIS (ENHANCED WITH GEMINI)
+      const aiInsights = await this.getAIHealthInsightsWithGemini(userId, {
         healthRecords,
         medications,
         vitals,
@@ -562,9 +562,9 @@ class HealthMonitoringService {
   }
 
   /**
-   * STEP 6: Send Data to AI for Analysis - REAL OPENAI INTEGRATION
+  * STEP 6: Send Data to AI for Analysis - GEMINI INTEGRATION
    */
-  static async getAIHealthInsightsWithOpenAI(userId, healthData) {
+  static async getAIHealthInsightsWithGemini(userId, healthData) {
     const cacheKey = `ai-${userId}`;
     
     // Check cache first
@@ -575,22 +575,22 @@ class HealthMonitoringService {
     }
 
     try {
-      if (!process.env.OPENAI_API_KEY) {
-        console.warn('⚠️ OpenAI API key not configured. Using fallback analysis.');
+      if (!process.env.GEMINI_API_KEY) {
+        console.warn('Gemini API key not configured. Using fallback analysis.');
         return this.getFallbackAIInsights(healthData);
       }
 
       // Prepare comprehensive health prompt
       const aiPrompt = this.buildHealthAnalysisPrompt(healthData);
 
-      console.log('🔄 Calling OpenAI API for health insights...');
+      console.log('Calling Gemini API for health insights...');
 
-      // Make OpenAI API call with retry logic
-      const aiResponse = await this.callOpenAIWithRetry(aiPrompt, 3);
+      // Make Gemini API call with retry logic
+      const aiResponse = await this.callGeminiWithRetry(aiPrompt, 3);
 
       const result = {
         analysis: aiResponse,
-        source: 'openai',
+        source: 'gemini',
         timestamp: new Date(),
       };
 
@@ -604,7 +604,7 @@ class HealthMonitoringService {
   }
 
   /**
-   * Build comprehensive health analysis prompt for OpenAI
+  * Build comprehensive health analysis prompt for Gemini
    */
   static buildHealthAnalysisPrompt(healthData) {
     return `You are a health analysis AI assistant. Analyze the following health data and provide professional, actionable insights:
@@ -645,50 +645,30 @@ Format response as clear, actionable points. Be specific and supportive.`;
   }
 
   /**
-   * Call OpenAI API with retry logic and rate limiting
+   * Call Gemini with retry logic and rate limiting
    */
-  static async callOpenAIWithRetry(prompt, maxRetries = 3, retryDelay = 1000) {
-    const apiKey = process.env.OPENAI_API_KEY;
-    const model = process.env.OPENAI_MODEL || 'gpt-3.5-turbo';
-
+  static async callGeminiWithRetry(prompt, maxRetries = 3, retryDelay = 1000) {
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
       try {
-        const response = await axios.post(
-          'https://api.openai.com/v1/chat/completions',
-          {
-            model,
-            messages: [
-              {
-                role: 'system',
-                content: 'You are a professional health advisor providing medical insights based on vital signs and health data. Provide clear, actionable, and evidence-based recommendations.',
-              },
-              {
-                role: 'user',
-                content: prompt,
-              },
-            ],
-            temperature: 0.7,
-            max_tokens: 1000,
-            top_p: 0.9,
-          },
-          {
-            headers: {
-              'Authorization': `Bearer ${apiKey}`,
-              'Content-Type': 'application/json',
+        const { text: content } = await generateContent({
+          messages: [
+            {
+              role: 'system',
+              content: 'You are a professional health advisor providing medical insights based on vital signs and health data. Provide clear, actionable, and evidence-based recommendations.',
             },
-            timeout: 30000, // 30 second timeout
-          }
-        );
-
-        const content = response.data.choices[0]?.message?.content;
+            { role: 'user', content: prompt },
+          ],
+          temperature: 0.7,
+          maxOutputTokens: 1000,
+        });
         if (content) {
-          console.log(`✅ OpenAI API response received (attempt ${attempt}/${maxRetries})`);
+          console.log(`Gemini response received (attempt ${attempt}/${maxRetries})`);
           return content;
         }
 
-        throw new Error('No content in OpenAI response');
+        throw new Error('No content in Gemini response');
       } catch (error) {
-        console.error(`⚠️ OpenAI API attempt ${attempt} failed:`, error.message);
+        console.error(`Gemini API attempt ${attempt} failed:`, error.message);
 
         if (attempt < maxRetries) {
           const delay = retryDelay * Math.pow(2, attempt - 1); // Exponential backoff
@@ -702,7 +682,7 @@ Format response as clear, actionable points. Be specific and supportive.`;
   }
 
   /**
-   * Fallback AI insights when OpenAI is unavailable
+  * Fallback AI insights when Gemini is unavailable
    */
   static getFallbackAIInsights(healthData) {
     const alerts = healthData.previousAlerts || [];
@@ -1060,7 +1040,7 @@ Format response as clear, actionable points. Be specific and supportive.`;
         const healthContext = await this.fetchHealthRecordsWithCache(userId);
         const medications = await this.fetchMedicationsOptimized(userId);
 
-        const aiInsights = await this.getAIHealthInsightsWithOpenAI(userId, {
+        const aiInsights = await this.getAIHealthInsightsWithGemini(userId, {
           healthRecords: healthContext,
           medications,
           vitals: {

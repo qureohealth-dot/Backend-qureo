@@ -1,12 +1,27 @@
 const request = require('supertest');
 const axios = require('axios');
-const { app } = require('../index');
+const express = require('express');
+const ashaRoutes = require('../routes/asha');
+
+const app = express();
+app.use(express.json());
+app.use('/api/asha', ashaRoutes);
 
 jest.mock('axios');
 
 describe('POST /api/asha/chat', () => {
+  const originalApiKey = process.env.GEMINI_API_KEY;
+
+  afterAll(() => {
+    if (originalApiKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = originalApiKey;
+  });
+
   it('returns a reply when messages provided', async () => {
-    axios.post.mockResolvedValue({ data: { choices: [{ message: { content: 'Based on your symptoms, rest and hydrate.' } }] } });
+    process.env.GEMINI_API_KEY = 'test-key';
+    axios.post.mockResolvedValue({
+      data: { candidates: [{ content: { parts: [{ text: 'Based on your symptoms, rest and hydrate.' }] } }] },
+    });
 
     const res = await request(app)
       .post('/api/asha/chat')

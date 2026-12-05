@@ -1,14 +1,10 @@
-const OpenAI = require('openai');
+const { generateContent } = require('../lib/gemini');
 const dotenv = require('dotenv');
 
 dotenv.config();
 
-const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY || 'sk-default-key',
-});
-
 /**
- * Analyze health data using OpenAI and generate signals/reports
+ * Analyze health data using Gemini and generate signals/reports
  * @param {Object} healthData - Health metrics and status
  * @returns {Promise<Object>} Analysis results with signals and recommendations
  */
@@ -94,10 +90,8 @@ Please provide your analysis in the following structured format:
 Please be specific, actionable, and focus on health optimization.
 `;
 
-    // Call OpenAI API
-    const message = await openai.messages.create({
-      model: 'claude-3-5-sonnet-20241022',
-      max_tokens: 1024,
+    const { text: analysisText } = await generateContent({
+      maxOutputTokens: 1024,
       messages: [
         {
           role: 'user',
@@ -105,8 +99,6 @@ Please be specific, actionable, and focus on health optimization.
         },
       ],
     });
-
-    const analysisText = message.content[0].type === 'text' ? message.content[0].text : '';
 
     // Parse the response
     const analysis = {
@@ -175,9 +167,8 @@ FOLLOW-UP:
 Be encouraging but honest. Focus on patient empowerment and self-care.
 `;
 
-    const message = await openai.messages.create({
-      model: 'claude-3-5-sonnet-20241022',
-      max_tokens: 800,
+    const { text: report } = await generateContent({
+      maxOutputTokens: 800,
       messages: [
         {
           role: 'user',
@@ -188,7 +179,7 @@ Be encouraging but honest. Focus on patient empowerment and self-care.
 
     return {
       timestamp: new Date(),
-      report: message.content[0].type === 'text' ? message.content[0].text : '',
+      report,
       style: 'health_report',
       status: 'success',
     };

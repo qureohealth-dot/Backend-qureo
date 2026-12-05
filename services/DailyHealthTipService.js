@@ -1,4 +1,4 @@
-const openai = require('../lib/openai');
+const { generateContent } = require('../lib/gemini');
 const DailyHealthTip = require('../models/DailyHealthTip');
 const HealthGoal = require('../models/HealthGoal');
 const Profile = require('../models/Profile');
@@ -77,15 +77,14 @@ class DailyHealthTipService {
     const weeklyTarget = Number(goal?.weeklyTarget || DEFAULT_GOAL.weeklyTarget);
     const reminderTime = goal?.reminderTime || DEFAULT_GOAL.reminderTime;
 
-    // Use fallback if OpenAI is not configured
-    if (!openai) {
+    if (!process.env.GEMINI_API_KEY) {
       return { content: getFallbackTip(goal, currentDate), source: 'fallback' };
     }
 
     try {
-      const response = await openai.chat.completions.create({
-        model: 'gpt-4.1-mini',
+      const response = await generateContent({
         temperature: 0.7,
+        maxOutputTokens: 120,
         messages: [
           {
             role: 'system',
@@ -103,7 +102,7 @@ class DailyHealthTipService {
         ],
       });
 
-      const tip = sanitizeTip(response?.choices?.[0]?.message?.content || '');
+      const tip = sanitizeTip(response.text);
       if (!tip) return { content: getFallbackTip(goal, currentDate), source: 'fallback' };
       return { content: tip, source: 'ai' };
     } catch (error) {

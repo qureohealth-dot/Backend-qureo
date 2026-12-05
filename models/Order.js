@@ -21,6 +21,8 @@ const orderSchema = new mongoose.Schema({
     enum: ['Pending', 'Processing', 'Shipped', 'Delivered', 'Completed', 'Cancelled'],
     default: 'Pending'
   },
+  cancellationReason: { type: String, default: '' },
+  cancelledAt: { type: Date, default: null },
   deliveryInfo: {
   fullName: String,
   address: String,

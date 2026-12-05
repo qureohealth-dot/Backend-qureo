@@ -1,5 +1,5 @@
 const express = require('express');
-const axios = require('axios');
+const { generateContent } = require('../lib/gemini');
 const actionMap = require('../utils/ashaActionMap');
 const Ajv = require('ajv');
 const ajv = new Ajv();
@@ -90,12 +90,10 @@ router.post('/chat', async (req, res) => {
     const profilePrompt = userProfile ? { role: 'system', content: `User profile: ${JSON.stringify(userProfile)}. Use this info to personalize, but do not reveal private identifiers.` } : null;
     const safeMessages = (profilePrompt ? [systemPrompt, profilePrompt, ...messages] : [systemPrompt, ...messages]).map(m=>({ role: m.role, content: redactText(m.content) }));
 
-    const payload = { model: process.env.OPENAI_MODEL || 'gpt-4o-mini', messages: safeMessages, max_tokens: 800, temperature: 0.2 };
-    const apiKey = process.env.DAILY_API_KEY || process.env.OPENAI_API_KEY || process.env.OPENAI_KEY;
-    if (!apiKey) return res.status(500).json({ message: 'OpenAI API key not configured.' });
-    const response = await axios.post('https://api.openai.com/v1/chat/completions', payload, { headers: { 'Content-Type':'application/json', Authorization: `Bearer ${apiKey}` }, timeout: 30*1000 });
+    if (!process.env.GEMINI_API_KEY) return res.status(500).json({ message: 'Gemini API key not configured.' });
+    const response = await generateContent({ messages: safeMessages, maxOutputTokens: 800, temperature: 0.2 });
 
-    const data = response.data; let aiText = data?.choices?.[0]?.message?.content || 'Sorry, I could not process that.';
+    const data = response.data; let aiText = response.text || 'Sorry, I could not process that.';
 
     function extractActionsFromText(text){ if(!text) return null; const codeBlock = text.match(/```json\s*([\s\S]*?)```/i); let jsonStr = codeBlock ? codeBlock[1] : null; if(!jsonStr){ const idx = text.indexOf('ACTIONS:'); if(idx!==-1) jsonStr = text.slice(idx+'ACTIONS:'.length).trim(); } if(!jsonStr){ const b = text.indexOf('{'); if(b!==-1) jsonStr = text.slice(b); } if(!jsonStr) return null; try{ const last = jsonStr.lastIndexOf('}'); if(last!==-1) jsonStr = jsonStr.slice(0,last+1); const parsed = JSON.parse(jsonStr); return parsed.actions||null; }catch(e){ return null; } }
 
@@ -120,10 +118,9 @@ router.post('/stream', async (req,res)=>{
     const systemPrompt = { role:'system', content: "You are Asha, a friendly, concise, and safety-aware health assistant for a healthcare app. Provide general advice..." };
     const profilePrompt = userProfile ? { role:'system', content:`User profile: ${JSON.stringify(userProfile)}. Use this info to personalize, but do not reveal private identifiers.` } : null;
     const safeMessages = (profilePrompt ? [systemPrompt, profilePrompt, ...messages] : [systemPrompt, ...messages]).map(m=>({ role:m.role, content:redactText(m.content) }));
-    const apiKey = process.env.DAILY_API_KEY || process.env.OPENAI_API_KEY || process.env.OPENAI_KEY; if(!apiKey) return res.status(500).json({ message:'OpenAI API key not configured.' });
-    const payload = { model: process.env.OPENAI_MODEL || 'gpt-4o-mini', messages: safeMessages, max_tokens:800, temperature:0.2 };
-    const response = await axios.post('https://api.openai.com/v1/chat/completions', payload, { headers:{ 'Content-Type':'application/json', Authorization:`Bearer ${apiKey}` }, timeout:30*1000 });
-    const aiText = response.data?.choices?.[0]?.message?.content || 'Sorry, I could not process that.';
+    if (!process.env.GEMINI_API_KEY) return res.status(500).json({ message:'Gemini API key not configured.' });
+    const response = await generateContent({ messages: safeMessages, maxOutputTokens: 800, temperature: 0.2 });
+    const aiText = response.text || 'Sorry, I could not process that.';
     const actions = detectActions(aiText);
     res.setHeader('Content-Type','application/x-ndjson'); res.setHeader('Cache-Control','no-cache'); res.flushHeaders && res.flushHeaders();
     const chunkSize=80; for(let i=0;i<aiText.length;i+=chunkSize){ const piece=aiText.slice(i,i+chunkSize); res.write(JSON.stringify({ chunk: piece })+'\n'); await new Promise(r=>setTimeout(r,25)); }

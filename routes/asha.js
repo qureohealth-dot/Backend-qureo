@@ -1,5 +1,5 @@
 const express = require('express');
-const axios = require('axios');
+const { generateContent } = require('../lib/gemini');
 const actionMap = require('../utils/ashaActionMap');
 const Ajv = require('ajv');
 const ajv = new Ajv();
@@ -277,12 +277,10 @@ router.post('/chat', async (req, res) => {
     const profilePrompt = userProfile ? { role: 'system', content: `User profile: ${JSON.stringify(userProfile)}. Use this info to personalize, but do not reveal private identifiers.` } : null;
     const safeMessages = (profilePrompt ? [systemPrompt, profilePrompt, ...messages] : [systemPrompt, ...messages]).map(m=>({ role: m.role, content: redactText(m.content) }));
 
-    const payload = { model: process.env.OPENAI_MODEL || 'gpt-4o-mini', messages: safeMessages, max_tokens: 800, temperature: 0.2 };
-    const apiKey = process.env.DAILY_API_KEY || process.env.OPENAI_API_KEY || process.env.OPENAI_KEY;
-    if (!apiKey) return res.status(500).json({ message: 'OpenAI API key not configured.' });
-    const response = await axios.post('https://api.openai.com/v1/chat/completions', payload, { headers: { 'Content-Type':'application/json', Authorization: `Bearer ${apiKey}` }, timeout: 30*1000 });
+    if (!process.env.GEMINI_API_KEY) return res.status(500).json({ message: 'Gemini API key not configured.' });
+    const response = await generateContent({ messages: safeMessages, maxOutputTokens: 800, temperature: 0.2 });
 
-    const data = response.data; let aiText = data?.choices?.[0]?.message?.content || 'Sorry, I could not process that.';
+    const data = response.data; let aiText = response.text || 'Sorry, I could not process that.';
     const extracted = extractActionsAndCleanText(aiText);
     aiText = extracted.cleanedText;
     let parsedActions = extracted.parsedActions;
@@ -310,10 +308,9 @@ router.post('/stream', async (req,res)=>{
     const systemPrompt = { role:'system', content: "You are Asha, a concise in-app guide for Qureo. Primary goal: help users understand features and take them to the correct app page. Prefer navigation help over long medical explanations.\n\nRules:\n- Read/learn => /blogs\n- Check symptoms => /symptom-checker\n- Doctor consult => /doctor-consult\n- Medicines => /epharmacy\n- Lab tests => /lab-tests\n- Wallet => /health-wallet\n- Records => /my-health-records\n- Remote tracking => /remote\n- Notifications => /notification\n\nKeep response short, actionable, then provide actions." };
     const profilePrompt = userProfile ? { role:'system', content:`User profile: ${JSON.stringify(userProfile)}. Use this info to personalize, but do not reveal private identifiers.` } : null;
     const safeMessages = (profilePrompt ? [systemPrompt, profilePrompt, ...messages] : [systemPrompt, ...messages]).map(m=>({ role:m.role, content:redactText(m.content) }));
-    const apiKey = process.env.DAILY_API_KEY || process.env.OPENAI_API_KEY || process.env.OPENAI_KEY; if(!apiKey) return res.status(500).json({ message:'OpenAI API key not configured.' });
-    const payload = { model: process.env.OPENAI_MODEL || 'gpt-4o-mini', messages: safeMessages, max_tokens:800, temperature:0.2 };
-    const response = await axios.post('https://api.openai.com/v1/chat/completions', payload, { headers:{ 'Content-Type':'application/json', Authorization:`Bearer ${apiKey}` }, timeout:30*1000 });
-    const rawText = response.data?.choices?.[0]?.message?.content || 'Sorry, I could not process that.';
+    if (!process.env.GEMINI_API_KEY) return res.status(500).json({ message:'Gemini API key not configured.' });
+    const response = await generateContent({ messages: safeMessages, maxOutputTokens: 800, temperature: 0.2 });
+    const rawText = response.text || 'Sorry, I could not process that.';
     const extracted = extractActionsAndCleanText(rawText);
     const aiText = extracted.cleanedText;
     let actions = Array.isArray(extracted.parsedActions) ? extracted.parsedActions : [];

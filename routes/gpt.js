@@ -2,7 +2,7 @@ const express = require('express');
 const axios = require('axios');
 const multer = require('multer');
 const mongoose = require('mongoose');
-const openai = require('../lib/openai');
+const { generateContent } = require('../lib/gemini');
 const SymptomChat = require('../models/SymptomChat');
 
 const router = express.Router();
@@ -141,10 +141,10 @@ router.post('/analyze-image', uploadImage.single('image'), async (req, res) => {
     const { originalname, mimetype, buffer } = req.file;
     const base64Image = buffer.toString('base64');
 
-    const response = await openai.chat.completions.create({
-      model: 'gpt-4o',
+    const response = await generateContent({
       temperature: 0.2,
-      response_format: { type: 'json_object' },
+      maxOutputTokens: 1200,
+      responseMimeType: 'application/json',
       messages: [
         {
           role: 'system',
@@ -175,7 +175,7 @@ router.post('/analyze-image', uploadImage.single('image'), async (req, res) => {
       ]
     });
 
-    const rawContent = response?.choices?.[0]?.message?.content || '';
+    const rawContent = response.text;
     const parsed = safeJsonParse(rawContent);
 
     if (!parsed) {
@@ -276,112 +276,26 @@ router.post('/', async (req, res) => {
       }
     });
 
-const payload = {
-  model: hasImages ? "gpt-4o" : "gpt-4.1-mini",  // gpt-4o has vision capabilities
-
-  messages: [
+const geminiMessages = [
     {
       role: "system",
       content: systemPrompt.content
     },
     ...formattedMessages
-  ],
+  ];
 
-  response_format: {
-    type: "json_schema",
-    json_schema: {
-      name: "symptom_checker",
-      strict: true,
-      schema: {
-        type: "object",
-        additionalProperties: false,
-        properties: {
-          message: { type: "string" },
-          options: {
-            type: "array",
-            items: { type: "string" }
-          },
-          type: {
-            type: "string",
-            enum: ["question", "recommendation"]
-          },
-          triage: { type: "string" },
-          conditionClusters: {
-            type: "object",
-            additionalProperties: false,
-            properties: {
-              mostConsistent: {
-                type: "array",
-                items: { type: "string" }
-              },
-              alsoPossible: {
-                type: "array",
-                items: { type: "string" }
-              },
-              lessLikely: {
-                type: "array",
-                items: { type: "string" }
-              }
-            },
-            required: ["mostConsistent", "alsoPossible", "lessLikely"]
-          },
-          actionPlan: {
-            type: "object",
-            additionalProperties: false,
-            properties: {
-              doNow: {
-                type: "array",
-                items: { type: "string" }
-              },
-              avoid: {
-                type: "array",
-                items: { type: "string" }
-              },
-              monitor: {
-                type: "array",
-                items: { type: "string" }
-              },
-              escalate: {
-                type: "array",
-                items: { type: "string" }
-              },
-              whereToGo: { type: "string" }
-            },
-            required: ["doNow", "avoid", "monitor", "escalate", "whereToGo"]
-          }
-        },
-        required: [
-          "message",
-          "options",
-          "type",
-          "triage",
-          "conditionClusters",
-          "actionPlan"
-        ]
-      }
-    }
-  },
-  temperature: 0.7,
-  max_tokens: 1200
-};
-    const apiKey = process.env.OPENAI_API_KEY || process.env.DAILY_API_KEY;
- 
-    if (!apiKey) return res.status(500).json({ message: 'OpenAI API key not configured on server.', options: [] });
-    
-    const response = await axios.post('https://api.openai.com/v1/chat/completions', payload, {
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
-      timeout: 30 * 1000,
+    const response = await generateContent({
+      messages: geminiMessages,
+      temperature: 0.7,
+      maxOutputTokens: 1200,
+      responseMimeType: 'application/json',
     });
 
     const data = response.data;
-    // Extract JSON from structured output (gpt-4o returns JSON directly in content)
-    const aiReply = data?.choices?.[0]?.message?.content || 'I couldn\'t process your input, please try again.';
+    const aiReply = response.text || 'I couldn\'t process your input, please try again.';
 
     console.log('✅ API Response received');
-    console.log('   Model used:', data?.model);
+    console.log('   Model used:', data?.modelVersion);
     console.log('   Reply length:', aiReply.length, 'chars');
     if (hasImages) console.log('   (Vision analysis) First 300 chars:', aiReply.substring(0, 300));
 

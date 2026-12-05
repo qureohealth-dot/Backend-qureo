@@ -419,7 +419,7 @@ Please provide:
 5. Risk factors
       `;
 
-      // Call OpenAI or your AI service
+      // Call the configured AI service
       const aiResponse = await this.callAIService(aiPrompt);
 
       return {
@@ -562,7 +562,7 @@ Please provide:
   }
 
   /**
-   * Helper: Call AI Service (OpenAI)
+  * Helper: Call AI Service
    */
   static async callAIService(prompt) {
     try {

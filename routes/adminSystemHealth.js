@@ -59,13 +59,14 @@ router.get('/', auth, requireAdmin, async (req, res) => {
     checks.push(Promise.resolve(configuredService('Stripe', 'Payment gateway', false, 'Secret key is not configured')));
   }
 
-  if (process.env.OPENAI_API_KEY) {
-    checks.push(probeService('OpenAI', 'AI API', () => axios.get('https://api.openai.com/v1/models', {
+  if (process.env.GEMINI_API_KEY) {
+    const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+    checks.push(probeService('Google Gemini', 'AI API', () => axios.get(`https://generativelanguage.googleapis.com/v1beta/models/${model}`, {
       timeout: PROBE_TIMEOUT_MS,
-      headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
+      headers: { 'x-goog-api-key': process.env.GEMINI_API_KEY },
     })));
   } else {
-    checks.push(Promise.resolve(configuredService('OpenAI', 'AI API', false, 'API key is not configured')));
+    checks.push(Promise.resolve(configuredService('Google Gemini', 'AI API', false, 'GEMINI_API_KEY is not configured')));
   }
 
   if (process.env.SENDGRID_API_KEY) {

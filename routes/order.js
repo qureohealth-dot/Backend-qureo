@@ -5,9 +5,20 @@ const Order = require('../models/Order');
 const Cart = require('../models/Cart');
 const Pharmacy = require('../models/Pharmacy');
 const Transaction = require('../models/Transaction');
+const Wallet = require('../models/Wallet');
+const PharmacyWallet = require('../models/PharmacyWallet');
+const PharmacyWalletTransaction = require('../models/PharmacyWalletTransaction');
 const auth = require('../middleware/auth');
 const mongoose = require('mongoose');
 const { normalizeOrderStatus, notifyPatientOrderStatus } = require('../services/orderStatusNotifications');
+
+const ORDER_CANCELLATION_REASONS = new Set([
+  'I purchased wrong item',
+  'There was a mistake',
+  'This is a scam',
+  'Too far away',
+  'Too long',
+]);
 
 const getIO = () => {
   try {
@@ -127,6 +138,197 @@ router.get('/:id', auth, async (req, res) => {
     res.json(order);
   } catch (err) {
     res.status(500).json({ message: 'Failed to fetch order', error: err.message });
+  }
+});
+
+router.put('/:id/cancel', auth, async (req, res) => {
+  const reason = String(req.body?.reason || '').trim();
+  if (!ORDER_CANCELLATION_REASONS.has(reason)) {
+    return res.status(400).json({ message: 'Select a valid reason for cancelling this order' });
+  }
+
+  const session = await mongoose.startSession();
+  session.startTransaction();
+
+  try {
+    const order = await Order.findOne({ _id: req.params.id, user: req.userId }).session(session);
+    if (!order) {
+      const error = new Error('Order not found');
+      error.statusCode = 404;
+      throw error;
+    }
+
+    if (order.status === 'Cancelled') {
+      await session.commitTransaction();
+      session.endSession();
+      return res.json({ message: 'Order is already cancelled', order });
+    }
+
+    if (order.status !== 'Pending') {
+      const error = new Error('Only pending orders can be cancelled');
+      error.statusCode = 409;
+      throw error;
+    }
+
+    let refundTransaction = null;
+    if (order.paymentStatus === 'paid') {
+      const payment = order.paymentTransaction
+        ? await Transaction.findOne({
+            _id: order.paymentTransaction,
+            user: req.userId,
+            status: 'completed',
+            type: 'drugs',
+          }).session(session)
+        : null;
+
+      if (!payment || Number(payment.amount) <= 0) {
+        const error = new Error('The original payment could not be verified for a refund');
+        error.statusCode = 409;
+        throw error;
+      }
+
+      const existingRefund = await Transaction.findOne({ refundOf: payment._id }).session(session);
+      if (existingRefund) {
+        const error = new Error('A refund has already been issued for this order');
+        error.statusCode = 409;
+        throw error;
+      }
+
+      const refundAmount = Number(payment.amount);
+      const customerWallet = await Wallet.findOne({ _id: payment.wallet, user: req.userId }).session(session);
+      if (!customerWallet) {
+        const error = new Error('The customer wallet for this order could not be found');
+        error.statusCode = 409;
+        throw error;
+      }
+
+      let providerWallet = null;
+      let pharmacyWallet = null;
+      let providerRefundAmount = 0;
+      let pharmacySale = null;
+
+      if (order.pharmacy) {
+        pharmacySale = await PharmacyWalletTransaction.findOne({
+          sourceTransaction: payment._id,
+          type: 'sale',
+        }).session(session);
+        pharmacyWallet = await PharmacyWallet.findOne({ pharmacy: order.pharmacy }).session(session);
+        if (!pharmacySale || !pharmacyWallet) {
+          const error = new Error('The pharmacy payment ledger could not be verified; contact support to cancel this order');
+          error.statusCode = 409;
+          throw error;
+        }
+        providerRefundAmount = Number(pharmacySale.amount);
+        if (Number(pharmacyWallet.balance || 0) < providerRefundAmount) {
+          const error = new Error('The pharmacy has already settled these funds. Contact support to complete the cancellation');
+          error.statusCode = 409;
+          throw error;
+        }
+      } else if (order.fulfillmentSource === 'qureo_catalog' || order.merchantProvider || payment.provider) {
+        const providerId = payment.provider || payment.metadata?.merchantProviderId || order.merchantProvider;
+        providerRefundAmount = Number(payment.metadata?.pharmacySubtotal || payment.amount);
+        providerWallet = providerId
+          ? await Wallet.findOne({ user: providerId }).session(session)
+          : null;
+        if (!providerWallet || Number(providerWallet.balance || 0) < providerRefundAmount) {
+          const error = new Error('The provider has already settled these funds. Contact support to complete the cancellation');
+          error.statusCode = 409;
+          throw error;
+        }
+      } else {
+        const error = new Error('This order cannot be refunded automatically. Contact support to cancel it');
+        error.statusCode = 409;
+        throw error;
+      }
+
+      const walletSource = String(payment.metadata?.walletSource || '');
+      if (walletSource.startsWith('dependent:') && payment.dependentId) {
+        const dependentAllocation = (customerWallet.dependentSupportAllocations || []).find(
+          (allocation) => String(allocation.dependentId) === String(payment.dependentId) && allocation.active
+        );
+        if (!dependentAllocation) {
+          const error = new Error('The dependent wallet allocation could not be restored; contact support');
+          error.statusCode = 409;
+          throw error;
+        }
+        dependentAllocation.availableAmount = Number(dependentAllocation.availableAmount || 0) + refundAmount;
+        customerWallet.reservedFunds.familySupport = Number(customerWallet.reservedFunds?.familySupport || 0) + refundAmount;
+      }
+
+      const previousBalance = Number(customerWallet.balance || 0);
+      customerWallet.balance = previousBalance + refundAmount;
+      customerWallet.totalDeposits = Number(customerWallet.totalDeposits || 0) + refundAmount;
+      customerWallet.lastTransaction = new Date();
+
+      if (pharmacyWallet) {
+        pharmacyWallet.balance = Number(pharmacyWallet.balance || 0) - providerRefundAmount;
+        pharmacyWallet.lastTransaction = new Date();
+      }
+      if (providerWallet) {
+        providerWallet.balance = Number(providerWallet.balance || 0) - providerRefundAmount;
+        providerWallet.totalWithdrawals = Number(providerWallet.totalWithdrawals || 0) + providerRefundAmount;
+        providerWallet.lastTransaction = new Date();
+      }
+
+      await Promise.all([
+        customerWallet.save({ session }),
+        pharmacyWallet?.save({ session }),
+        providerWallet?.save({ session }),
+      ]);
+
+      [refundTransaction] = await Transaction.create([{
+        wallet: customerWallet._id,
+        user: req.userId,
+        type: 'refund',
+        amount: refundAmount,
+        previousBalance,
+        newBalance: customerWallet.balance,
+        status: 'completed',
+        paymentMethod: 'wallet',
+        description: `Refund for cancelled pharmacy order ${order._id}`,
+        reference: `ORDER-REFUND-${order._id}`,
+        refundOf: payment._id,
+        metadata: { orderId: String(order._id), reason, providerRefundAmount },
+        completedAt: new Date(),
+      }], { session });
+
+      if (pharmacyWallet) {
+        await PharmacyWalletTransaction.create([{
+          pharmacy: order.pharmacy,
+          wallet: pharmacyWallet._id,
+          sourceTransaction: refundTransaction._id,
+          type: 'refund',
+          amount: providerRefundAmount,
+          previousBalance: pharmacyWallet.balance + providerRefundAmount,
+          newBalance: pharmacyWallet.balance,
+          currency: pharmacyWallet.currency,
+          paymentMethod: 'Qureo-Wallet',
+          description: `Refund for cancelled pharmacy order ${order._id}`,
+          customer: req.userId,
+        }], { session });
+      }
+    }
+
+    const previousStatus = order.status;
+    order.status = 'Cancelled';
+    order.cancellationReason = reason;
+    order.cancelledAt = new Date();
+    if (refundTransaction) order.paymentStatus = 'refunded';
+    await order.save({ session });
+
+    await session.commitTransaction();
+    session.endSession();
+
+    if (previousStatus !== order.status) {
+      await notifyPatientOrderStatus(order);
+    }
+    return res.json({ message: 'Order cancelled successfully', order });
+  } catch (error) {
+    await session.abortTransaction();
+    session.endSession();
+    return res.status(error.statusCode || 500).json({
+      message: error.message || 'Failed to cancel order',
+    });
   }
 });
 

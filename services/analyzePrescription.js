@@ -1,4 +1,4 @@
-const openai = require("../lib/openai");
+const { generateContent } = require('../lib/gemini');
 
 function safeJsonParse(text) {
   const cleaned = text
@@ -12,10 +12,10 @@ function safeJsonParse(text) {
 const analyzePrescriptionImage = async (imageBuffer, mimeType) => {
   const base64Image = imageBuffer.toString("base64");
 
-  const response = await openai.chat.completions.create({
-    model: "gpt-4o-mini",
+  const response = await generateContent({
     temperature: 0,
-    response_format: { type: "json_object" },
+    responseMimeType: 'application/json',
+    maxOutputTokens: 1200,
     messages: [
       {
         role: "system",
@@ -55,7 +55,7 @@ Extract the prescription as JSON with:
     ],
   });
 
-  return safeJsonParse(response.choices[0].message.content);
+  return safeJsonParse(response.text);
 };
 
 module.exports = analyzePrescriptionImage;
