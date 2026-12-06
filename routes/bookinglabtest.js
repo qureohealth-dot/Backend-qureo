@@ -1,10 +1,24 @@
 const express = require("express");
+const mongoose = require("mongoose");
 
 const Booking = require("../models/BookingLabtest.js");
 const LabTest = require("../models/LabTest.js");
+const Provider = require("../models/Provider.js");
 const { notifyUser } = require('../utils/notifyUser');
 const labProviderAuth = require("../middleware/labProviderAuth");
+const auth = require("../middleware/auth");
+const { requireAdmin } = require("../middleware/adminAuth");
 const router = express.Router();
+const QUREO_GENERAL_PROVIDER_NAME = "QUREO GENERAL DASHBOARD";
+
+const resolveQureoGeneralProvider = async () => {
+  const configuredId = process.env.QUREO_GENERAL_PROVIDER_ID;
+  if (configuredId && mongoose.isValidObjectId(configuredId)) {
+    const configuredProvider = await Provider.findById(configuredId);
+    if (configuredProvider) return configuredProvider;
+  }
+  return Provider.findOne({ name: { $regex: /^QUREO GENERAL DASHBOARD$/i } });
+};
 
 
 // 🧍 USER: Create a new booking
@@ -207,6 +221,58 @@ router.put("/:bookingId/test/:testId/specimen", async (req, res) => {
 
 
 // 📄 ADMIN: Upload result for a test
+router.put("/admin/:bookingId/test/:testId/result", auth, requireAdmin, async (req, res) => {
+  try {
+    const { bookingId, testId } = req.params;
+    const { resultFile, remarks, status } = req.body?.result || {};
+    if (!resultFile) return res.status(400).json({ success: false, message: "A result file is required." });
+
+    const provider = await resolveQureoGeneralProvider();
+    if (!provider) return res.status(503).json({ success: false, message: "Qureo General Dashboard provider is not configured." });
+
+    const booking = await Booking.findById(bookingId).populate("user");
+    if (!booking) return res.status(404).json({ success: false, message: "Booking not found" });
+    const test = booking.tests.id(testId);
+    if (!test) return res.status(404).json({ success: false, message: "Test not found in booking" });
+
+    const ownedTest = await LabTest.exists({ _id: test.testId, provider: provider._id });
+    if (!ownedTest) return res.status(403).json({ success: false, message: "This test is not owned by Qureo General Dashboard." });
+
+    test.result = {
+      resultFile,
+      remarks: remarks || "",
+      status: status || "delivered",
+      uploadedBy: provider._id,
+      uploadedAt: new Date(),
+      releasedAt: new Date(),
+    };
+    test.status = status || "delivered";
+    await booking.save();
+
+    try {
+      await notifyUser({
+        userId: booking.user?._id || booking.user,
+        type: "lab_result_status_updated",
+        title: "Results are available",
+        body: `Result for ${test.name || "your lab test"} is now "${test.status}".`,
+        balancedTitle: "Lab result update",
+        balancedBody: "A lab test result has been updated.",
+        genericTitle: "You have a new update in Qureo",
+        genericBody: "Open Qureo to view your latest lab result.",
+        route: `/booking-details/${booking._id}`,
+        data: { bookingId: String(booking._id), testId: String(test._id), status: String(test.status || "") },
+      });
+    } catch (notifyError) {
+      console.warn("[lab-bookings] admin result push failed:", notifyError?.message || notifyError);
+    }
+
+    return res.json({ success: true, message: "Lab result uploaded successfully.", booking });
+  } catch (error) {
+    console.error("Admin lab result upload error:", error);
+    return res.status(500).json({ success: false, message: "Failed to upload lab result." });
+  }
+});
+
 router.put("/:bookingId/test/:testId/result", labProviderAuth, async (req, res) => {
   const { bookingId, testId } = req.params;
   const { resultFile, remarks, status } = req.body.result; // resultFile = Cloudinary URL

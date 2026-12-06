@@ -1,7 +1,106 @@
 const express = require("express");
+const mongoose = require("mongoose");
 const router = express.Router();
 const LabTest = require("../models/LabTest"); // make sure path is correct
+const Provider = require("../models/Provider");
 const labProviderAuth = require("../middleware/labProviderAuth");
+const auth = require("../middleware/auth");
+const { requireAdmin } = require("../middleware/adminAuth");
+
+const QUREO_GENERAL_PROVIDER_NAME = "QUREO GENERAL DASHBOARD";
+
+const resolveQureoGeneralProvider = async () => {
+  const configuredId = process.env.QUREO_GENERAL_PROVIDER_ID;
+  if (configuredId && mongoose.isValidObjectId(configuredId)) {
+    const configuredProvider = await Provider.findById(configuredId);
+    if (configuredProvider) return configuredProvider;
+  }
+
+  return Provider.findOne({
+    name: { $regex: /^QUREO GENERAL DASHBOARD$/i },
+  });
+};
+
+const requireQureoGeneralProvider = async (res) => {
+  const provider = await resolveQureoGeneralProvider();
+  if (!provider) {
+    res.status(503).json({
+      success: false,
+      code: "QUREO_GENERAL_PROVIDER_NOT_FOUND",
+      message: `The ${QUREO_GENERAL_PROVIDER_NAME} provider account is not configured.`,
+    });
+    return null;
+  }
+  return provider;
+};
+
+router.post("/admin/assign-all-to-qureo-general", auth, requireAdmin, async (req, res) => {
+  try {
+    const provider = await requireQureoGeneralProvider(res);
+    if (!provider) return;
+
+    const result = await LabTest.updateMany({}, {
+      $set: { provider: provider._id, laboratory: provider.name },
+    });
+
+    return res.json({
+      success: true,
+      provider: { id: String(provider._id), name: provider.name },
+      matchedCount: result.matchedCount ?? result.n ?? 0,
+      modifiedCount: result.modifiedCount ?? result.nModified ?? 0,
+    });
+  } catch (error) {
+    console.error("Lab catalog assignment error:", error);
+    return res.status(500).json({ success: false, message: "Failed to assign lab tests to Qureo General Dashboard." });
+  }
+});
+
+router.post("/admin", auth, requireAdmin, async (req, res) => {
+  try {
+    const { name, category, description, price, image, ratings, reviews, preparation, sampleType, estimatedTime } = req.body || {};
+    const numericPrice = Number(price);
+    if (!name?.trim() || !category?.trim() || !Number.isFinite(numericPrice) || numericPrice <= 0) {
+      return res.status(400).json({ success: false, message: "Name, category, and a valid price are required." });
+    }
+
+    const provider = await requireQureoGeneralProvider(res);
+    if (!provider) return;
+
+    const test = await LabTest.create({
+      name: name.trim(),
+      category: category.trim(),
+      description,
+      price: numericPrice,
+      image,
+      laboratory: provider.name,
+      provider: provider._id,
+      ratings: ratings || 0,
+      reviews: Array.isArray(reviews) ? reviews : [],
+      preparation,
+      sampleType,
+      estimatedTime,
+    });
+
+    return res.status(201).json({ success: true, test });
+  } catch (error) {
+    console.error("Admin lab test create error:", error);
+    return res.status(500).json({ success: false, message: "Failed to create lab test." });
+  }
+});
+
+router.delete("/admin/:id([0-9a-fA-F]{24})", auth, requireAdmin, async (req, res) => {
+  try {
+    const provider = await requireQureoGeneralProvider(res);
+    if (!provider) return;
+
+    const deletedTest = await LabTest.findOneAndDelete({ _id: req.params.id, provider: provider._id });
+    if (!deletedTest) return res.status(404).json({ success: false, message: "Qureo lab test not found." });
+    return res.json({ success: true, message: "Lab test deleted successfully." });
+  } catch (error) {
+    console.error("Admin lab test delete error:", error);
+    return res.status(500).json({ success: false, message: "Failed to delete lab test." });
+  }
+});
 
 // CREATE a new lab test
 router.post("/", labProviderAuth, async (req, res) => {
