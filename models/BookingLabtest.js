@@ -13,6 +13,11 @@ const bookingSchema = new mongoose.Schema({
     enum: ["home_pickup", "walk_in"],
     default: "walk_in",
   },
+  pickupAddress: { type: String, trim: true },
+  pickupLandmark: { type: String, trim: true },
+  contactPhone: { type: String, trim: true },
+  preferredTime: { type: String, trim: true },
+  pickupInstructions: { type: String, trim: true },
   totalAmount: { type: Number, required: true },
 
   // 💳 PAYMENT INFO

@@ -24,7 +24,25 @@ const resolveQureoGeneralProvider = async () => {
 // 🧍 USER: Create a new booking
 router.post("/", async (req, res) => {
   try {
-    const { user, tests, items, preferredDate, collectionMethod } = req.body;
+    const {
+      user,
+      tests,
+      items,
+      preferredDate,
+      collectionMethod,
+      pickupAddress,
+      pickupLandmark,
+      contactPhone,
+      preferredTime,
+      pickupInstructions,
+    } = req.body;
+
+    if (collectionMethod === "home_pickup" && (!pickupAddress?.trim() || !preferredDate || !preferredTime)) {
+      return res.status(400).json({
+        success: false,
+        message: "A pickup address, preferred date, and preferred time are required for home collection.",
+      });
+    }
 
     // Support both names
     const labTests = tests || items;
@@ -61,6 +79,11 @@ router.post("/", async (req, res) => {
       tests: fullTests,
       preferredDate,
       collectionMethod,
+      pickupAddress,
+      pickupLandmark,
+      contactPhone,
+      preferredTime,
+      pickupInstructions,
       totalAmount,
     });
 
