@@ -88,13 +88,14 @@ router.post("/admin", auth, requireAdmin, async (req, res) => {
   }
 });
 
-router.delete("/admin/:id([0-9a-fA-F]{24})", auth, requireAdmin, async (req, res) => {
+router.delete("/admin/:id", auth, requireAdmin, async (req, res) => {
   try {
-    const provider = await requireQureoGeneralProvider(res);
-    if (!provider) return;
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: "A valid lab test ID is required." });
+    }
 
-    const deletedTest = await LabTest.findOneAndDelete({ _id: req.params.id, provider: provider._id });
-    if (!deletedTest) return res.status(404).json({ success: false, message: "Qureo lab test not found." });
+    const deletedTest = await LabTest.findByIdAndDelete(req.params.id);
+    if (!deletedTest) return res.status(404).json({ success: false, message: "Lab test not found." });
     return res.json({ success: true, message: "Lab test deleted successfully." });
   } catch (error) {
     console.error("Admin lab test delete error:", error);

@@ -828,9 +828,10 @@ router.post('/pay-provider', auth, async (req, res) => {
   try {
     const { providerId, pharmacyId, amount, serviceDetails, type, dependentId = null, deliveryInfo, consultationBookingReference } = req.body;
     const userId = req.userId;
+    const isQureoLabTestPayment = String(type || '').trim().toLowerCase() === 'lab-test';
 
     if (!userId) return res.status(401).json({ error: 'Authentication required' });
-    if (!providerId && !pharmacyId) {
+    if (!providerId && !pharmacyId && !isQureoLabTestPayment) {
       return res.status(400).json({ error: 'Provider ID or pharmacy ID is required' });
     }
 
@@ -892,8 +893,20 @@ router.post('/pay-provider', auth, async (req, res) => {
       if (!deliveryInfo?.fullName || !deliveryInfo?.address || !deliveryInfo?.phone) {
         return res.status(400).json({ error: 'Delivery details are required for medicine orders' });
       }
-    } else if (!Number.isFinite(paymentAmount) || paymentAmount <= 0) {
-      return res.status(400).json({ error: 'A valid payment amount is required' });
+    } else {
+      if (!Number.isFinite(paymentAmount) || paymentAmount <= 0) {
+        return res.status(400).json({ error: 'A valid payment amount is required' });
+      }
+
+      if (isQureoLabTestPayment) {
+        qureoCatalogProvider = await resolveQureoGeneralProvider();
+        if (!qureoCatalogProvider) {
+          return res.status(404).json({
+            code: 'QUREO_GENERAL_PROVIDER_NOT_FOUND',
+            error: `The ${QUREO_GENERAL_PROVIDER_NAME} provider account is not configured to receive lab test payments.`,
+          });
+        }
+      }
     }
 
     const provider = pharmacy ? null : (qureoCatalogProvider || await Provider.findById(providerId));
@@ -997,6 +1010,12 @@ router.post('/pay-provider', auth, async (req, res) => {
             merchantName: provider.name,
             pharmacySubtotal,
             checkoutFees: paymentAmount - pharmacySubtotal,
+          } : {}),
+          ...(isQureoLabTestPayment ? {
+            qureoManagedCatalog: true,
+            merchantProviderId: String(provider._id),
+            merchantName: provider.name,
+            catalogType: 'lab-test',
           } : {}),
           ...(pharmacy ? {
             pharmacyId: String(pharmacy._id),
