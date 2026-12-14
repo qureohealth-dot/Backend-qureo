@@ -999,9 +999,76 @@ router.put('/:id/no-show', doctorAuth, async (req, res) => {
   }
 });
 
-router.put('/:id/reschedule', doctorAuth, (req, res) => {
-  return res.status(403).json({ message: 'Doctors cannot reschedule consultations. Ask the patient to cancel and book a new time.' });
+router.put('/:id/reschedule', auth, async (req, res) => {
+  try {
+    const { appointmentTime } = req.body || {};
+    if (!appointmentTime) {
+      return res.status(400).json({ message: 'Appointment time is required' });
+    }
+
+    const consultation = await Consultation.findById(req.params.id);
+    if (!consultation) {
+      return res.status(404).json({ message: 'Consultation not found' });
+    }
+
+    if (String(consultation.patient) !== String(req.userId)) {
+      return res.status(403).json({ message: 'You can only reschedule your own consultation' });
+    }
+
+    if (!["pending", "confirmed", "scheduled", "awaiting_confirmation"].includes(consultation.status)) {
+      return res.status(400).json({ message: 'Only active bookings can be rescheduled' });
+    }
+
+    const nextAppointment = new Date(appointmentTime);
+    if (Number.isNaN(nextAppointment.getTime())) {
+      return res.status(400).json({ message: 'Invalid appointment time' });
+    }
+    if (nextAppointment <= new Date()) {
+      return res.status(400).json({ message: 'Appointment time must be in the future' });
+    }
+
+    const doctor = await Doctor.findById(consultation.doctor).lean();
+    if (!doctor) {
+      return res.status(404).json({ message: 'Doctor not found' });
+    }
+
+    const hasDoctorSchedule = Object.values(doctor.availability || {}).some(
+      (slots) => Array.isArray(slots) && slots.length > 0
+    );
+    if (hasDoctorSchedule && !isSlotAvailableFromDoctorSchedule(doctor, nextAppointment)) {
+      return res.status(400).json({ message: 'Selected slot is outside doctor availability' });
+    }
+
+    const conflict = await Consultation.findOne({
+      _id: { $ne: consultation._id },
+      doctor: consultation.doctor,
+      appointmentTime: nextAppointment,
+      status: { $in: STATUS_ACTIVE_FOR_CONFLICT },
+    }).lean();
+
+    if (conflict) {
+      return res.status(409).json({ message: 'Selected slot is already booked' });
+    }
+
+    consultation.appointmentTime = nextAppointment;
+    consultation.status = "scheduled";
+    consultation.updatedAt = new Date();
+    consultation.notified30min = false;
+    consultation.notifiedBefore = false;
+    consultation.notifiedStart = false;
+    await consultation.save();
+
+    return res.json({
+      success: true,
+      message: 'Appointment rescheduled successfully',
+      consultation,
+    });
+  } catch (err) {
+    console.error('[consultation-reschedule] Failed:', err);
+    return res.status(500).json({ message: 'Failed to reschedule appointment', error: err.message });
+  }
 });
+
 
 // Mark consultation completed (used when paid time expires in call room)
 router.put("/:id/complete", consultationActorAuth, async (req, res) => {
