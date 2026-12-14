@@ -568,13 +568,25 @@ router.get('/chat-sessions', auth, async (req, res) => {
 
     console.log('🔥 Consultation query completed:', consultations.length);
 
-    const normalized = consultations.map((consultation) => ({
-      ...consultation,
-      lastMessage:
-        Array.isArray(consultation.chat) && consultation.chat.length > 0
-          ? consultation.chat[consultation.chat.length - 1]
-          : null,
-    }));
+    const doctorIds = [...new Set(consultations.map((consultation) => String(consultation.doctor)).filter(Boolean))];
+    const doctors = await Doctor.find({ _id: { $in: doctorIds } })
+      .select('name fullName avatar photo profilePicture specialty specialisation')
+      .lean();
+    const doctorsById = new Map(doctors.map((doctor) => [String(doctor._id), doctor]));
+
+    const normalized = consultations.map((consultation) => {
+      const doctor = doctorsById.get(String(consultation.doctor));
+      return {
+        ...consultation,
+        doctor_: doctor
+          ? { ...(consultation.doctor_ || {}), ...doctor }
+          : consultation.doctor_,
+        lastMessage:
+          Array.isArray(consultation.chat) && consultation.chat.length > 0
+            ? consultation.chat[consultation.chat.length - 1]
+            : null,
+      };
+    });
 
     console.log('🔥 Sending chat sessions response');
 
